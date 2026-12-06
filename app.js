@@ -420,7 +420,11 @@ function boardHtml(board, meName) {
 function renderBoards() {
   for (const el of document.querySelectorAll(".live-label")) el.hidden = !db.enabled;
   if (!$("screen-lobby").hidden) {
-    $("lobbyBoard").innerHTML = boardHtml(state.board);
+    $("lobbyBoard").innerHTML = state.board.length
+      ? boardHtml(state.board)
+      : db.enabled
+        ? `<p class="muted empty-board">🏁 Ninguém terminou este quiz ainda. A pontuação entra no ranking quando alguém chega à última questão. Seja o primeiro!</p>`
+        : "";
     const leader = state.board[0];
     $("challengeBanner").hidden = !state.fromChallenge;
     $("challengeBanner").textContent = leader

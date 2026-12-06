@@ -1,7 +1,7 @@
 // QuizTudar: gera quizzes a partir de um tema e/ou de PDF / PowerPoint / Excel usando a API da Anthropic,
 // e permite desafiar amigos por link. Com o Supabase configurado (config.js), o ranking é ao vivo
 // e os links são curtos; sem ele, o quiz e o placar viajam dentro do próprio link.
-import * as db from "./db.js?v=4";
+import * as db from "./db.js?v=5";
 
 const MODEL = "claude-opus-5-5";
 const MAX_TEXT_CHARS = 1_500_000; // ~400 mil tokens de texto extraído

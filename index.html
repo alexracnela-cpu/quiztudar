@@ -20,8 +20,14 @@
   <main>
     <!-- 1. Configuração -->
     <section id="screen-setup" class="screen card">
-      <h1>Crie um quiz a partir dos seus arquivos</h1>
-      <p class="muted">Envie PDF, PowerPoint (.pptx) ou Excel (.xlsx, .xls, .csv). A IA lê o conteúdo e monta as perguntas.</p>
+      <h1>Crie um quiz em segundos</h1>
+      <p class="muted">Descreva um tema, envie arquivos (PDF, PowerPoint ou Excel), ou os dois. A IA monta as perguntas.</p>
+
+      <label class="field prompt-field">
+        <span>✍️ Sobre o que é o quiz?</span>
+        <textarea id="promptText" rows="3" placeholder="Ex.: Revolução Francesa para o 9º ano&#10;Ou, com arquivos: foque só no capítulo 2 e nas fórmulas"></textarea>
+      </label>
+      <div class="or"><span>e/ou</span></div>
 
       <label id="drop" class="drop">
         <input id="fileInput" type="file" multiple accept=".pdf,.pptx,.xlsx,.xls,.csv" hidden />

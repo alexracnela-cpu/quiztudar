@@ -76,8 +76,13 @@ function renderFiles() {
     return `<li><span>${icon} ${escapeHtml(f.name)} <span class="muted small">(${(f.size / 1024 / 1024).toFixed(1)} MB)</span></span>
       <button data-i="${i}" title="Remover">✕</button></li>`;
   }).join("");
-  $("btnGenerate").disabled = state.files.length === 0;
+  updateGenerateButton();
 }
+
+function updateGenerateButton() {
+  $("btnGenerate").disabled = state.files.length === 0 && !$("promptText").value.trim();
+}
+$("promptText").oninput = updateGenerateButton;
 
 $("fileList").onclick = (e) => {
   const i = e.target.closest("button")?.dataset.i;
@@ -189,15 +194,18 @@ const QUIZ_SCHEMA = {
   additionalProperties: false,
 };
 
-const SYSTEM_PROMPT = `Você cria quizzes de múltipla escolha, em português do Brasil, a partir dos materiais enviados pelo usuário.
+const SYSTEM_PROMPT = `Você cria quizzes de múltipla escolha, em português do Brasil.
+
+O usuário pode enviar materiais (arquivos), um pedido em texto, ou os dois:
+- Com materiais: baseie-se somente no conteúdo deles, sem conhecimento externo. O pedido em texto, se houver, diz em que focar ou como montar o quiz.
+- Só com pedido em texto: use seu conhecimento sobre o tema pedido, respeitando o público e o foco indicados. Inclua apenas fatos bem estabelecidos, dos quais você tem certeza; evite detalhes duvidosos ou que mudam com frequência.
 
 Regras para cada questão:
-- Baseie-se somente no conteúdo dos materiais; nada de conhecimento externo.
 - "correct": a única resposta certa.
-- "wrong": exatamente 3 alternativas erradas, plausíveis para quem não estudou o material, mas inequivocamente incorretas segundo ele. Mesmo estilo e tamanho parecido com a correta (a certa não pode se destacar por ser a mais longa ou detalhada). Evite "todas as anteriores" / "nenhuma das anteriores".
-- "explanation": 1 a 3 frases explicando por que a resposta correta está certa, citando o que o material diz; se útil, aponte o erro mais comum.
-- "source": de onde veio a informação (ex.: "relatorio.pdf, p. 4", "aula.pptx, slide 7", "vendas.xlsx, planilha Q1").
-- Cubra o material de forma equilibrada (todos os arquivos e seções), sem repetir questões. Varie entre conceitos, fatos, números e aplicação.
+- "wrong": exatamente 3 alternativas erradas, plausíveis para quem não domina o assunto, mas inequivocamente incorretas. Mesmo estilo e tamanho parecido com a correta (a certa não pode se destacar por ser a mais longa ou detalhada). Evite "todas as anteriores" / "nenhuma das anteriores".
+- "explanation": 1 a 3 frases explicando por que a resposta correta está certa (citando o que o material diz, quando houver); se útil, aponte o erro mais comum.
+- "source": com materiais, de onde veio a informação (ex.: "relatorio.pdf, p. 4", "aula.pptx, slide 7", "vendas.xlsx, planilha Q1"); sem materiais, o assunto ou subtema da questão (ex.: "História — Revolução Francesa"). Nunca invente livros, links ou referências.
+- Cubra o conteúdo de forma equilibrada, sem repetir questões. Varie entre conceitos, fatos, números e aplicação.
 - "title": um título curto para o quiz.`;
 
 async function generateQuiz() {
@@ -212,8 +220,14 @@ async function generateQuiz() {
 
   try {
     const { default: Anthropic } = await import("https://esm.sh/@anthropic-ai/sdk");
+    const userPrompt = $("promptText").value.trim();
     const content = await buildContent(state.files);
-    content.push({ type: "text", text: `Crie exatamente ${n} questões de dificuldade ${difficulty} a partir dos materiais acima.` });
+    const hasFiles = content.length > 0;
+    let request = hasFiles
+      ? `Crie exatamente ${n} questões de dificuldade ${difficulty} a partir dos materiais acima.`
+      : `Crie exatamente ${n} questões de dificuldade ${difficulty} sobre o tema pedido abaixo.`;
+    if (userPrompt) request += `\n\nPedido do usuário:\n${userPrompt}`;
+    content.push({ type: "text", text: request });
 
     const client = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true });
     $("loadingStatus").textContent = "A IA está analisando o conteúdo…";

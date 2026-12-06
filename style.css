@@ -83,10 +83,10 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 150px; margin-top: 12px; text-align: left; }
 .field span { font-weight: 800; font-size: .9rem; }
 .field.narrow { max-width: 360px; margin: 16px auto 0; }
-input, select {
+input, select, textarea {
   font: inherit; padding: 11px 12px; border-radius: 10px; border: 2px solid #ddd6f3; background: #fff;
 }
-input:focus, select:focus { outline: none; border-color: var(--primary); }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--primary); }
 
 /* Loading */
 .spinner {
@@ -151,3 +151,8 @@ input:focus, select:focus { outline: none; border-color: var(--primary); }
 dialog { border: 0; padding: 0; background: transparent; max-width: 480px; width: 92%; }
 dialog::backdrop { background: rgba(20,10,50,.6); }
 dialog input { width: 100%; margin-top: 8px; }
+
+textarea { resize: vertical; min-height: 80px; line-height: 1.4; }
+.prompt-field { margin-top: 18px; }
+.or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-weight: 800; margin: 16px 0 -4px; }
+.or::before, .or::after { content: ""; flex: 1; height: 2px; background: #eee8fb; }

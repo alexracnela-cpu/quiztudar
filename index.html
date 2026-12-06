@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>QuizDesafio — quiz a partir dos seus arquivos</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚔️</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a href="./" class="logo">Quiz<span>Desafio</span></a>
+    <button id="btnSettings" class="ghost" title="Configurar chave da API">⚙️ Chave da API</button>
+  </header>
+
+  <main>
+    <!-- 1. Configuração -->
+    <section id="screen-setup" class="screen card">
+      <h1>Crie um quiz a partir dos seus arquivos</h1>
+      <p class="muted">Envie PDF, PowerPoint (.pptx) ou Excel (.xlsx, .xls, .csv). A IA lê o conteúdo e monta as perguntas.</p>
+
+      <label id="drop" class="drop">
+        <input id="fileInput" type="file" multiple accept=".pdf,.pptx,.xlsx,.xls,.csv" hidden />
+        <div class="drop-icon">📂</div>
+        <strong>Arraste os arquivos aqui</strong>
+        <span class="muted">ou clique para escolher</span>
+      </label>
+      <ul id="fileList" class="file-list"></ul>
+
+      <div class="row">
+        <label class="field">
+          <span>Número de questões</span>
+          <input id="numQuestions" type="number" min="1" max="50" value="10" />
+        </label>
+        <label class="field">
+          <span>Tempo por questão</span>
+          <select id="timeLimit">
+            <option value="0">Sem tempo</option>
+            <option value="20">20 s</option>
+            <option value="30" selected>30 s</option>
+            <option value="60">60 s</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Dificuldade</span>
+          <select id="difficulty">
+            <option value="fácil">Fácil</option>
+            <option value="média" selected>Média</option>
+            <option value="difícil">Difícil</option>
+          </select>
+        </label>
+      </div>
+      <label class="field">
+        <span>Título do quiz (opcional)</span>
+        <input id="quizTitle" type="text" placeholder="Ex.: Revisão de Finanças — Cap. 3" />
+      </label>
+
+      <button id="btnGenerate" class="primary big" disabled>✨ Gerar quiz</button>
+      <p id="setupError" class="error" hidden></p>
+    </section>
+
+    <!-- 2. Gerando -->
+    <section id="screen-loading" class="screen card center" hidden>
+      <div class="spinner"></div>
+      <h2>Lendo seus arquivos e criando as perguntas…</h2>
+      <p id="loadingStatus" class="muted">Isso pode levar até um minuto.</p>
+    </section>
+
+    <!-- 3. Pronto / Lobby -->
+    <section id="screen-lobby" class="screen card center" hidden>
+      <div id="challengeBanner" class="banner" hidden></div>
+      <h1 id="lobbyTitle"></h1>
+      <p id="lobbyInfo" class="muted"></p>
+      <div id="lobbyBoard"></div>
+      <label class="field narrow">
+        <span>Seu nome</span>
+        <input id="playerName" type="text" maxlength="24" placeholder="Como quer aparecer no placar?" />
+      </label>
+      <button id="btnStart" class="primary big">▶ Começar</button>
+    </section>
+
+    <!-- 4. Jogo -->
+    <section id="screen-play" class="screen" hidden>
+      <div class="play-head">
+        <span id="qCounter" class="pill"></span>
+        <span id="qScore" class="pill">0 pts</span>
+      </div>
+      <div class="timer"><div id="timerBar"></div></div>
+      <div class="question card"><h2 id="qText"></h2></div>
+      <div id="options" class="options"></div>
+      <div id="feedback" class="feedback card" hidden>
+        <h3 id="fbTitle"></h3>
+        <p id="fbText"></p>
+        <p id="fbSource" class="muted small"></p>
+        <button id="btnNext" class="primary">Próxima ➜</button>
+      </div>
+    </section>
+
+    <!-- 5. Resultado -->
+    <section id="screen-result" class="screen card center" hidden>
+      <h1 id="resTitle"></h1>
+      <p id="resSummary" class="big-number"></p>
+      <div id="resBoard"></div>
+      <div class="share">
+        <h3>⚔️ Desafie seus amigos</h3>
+        <p class="muted">Envie o link: eles jogam o mesmo quiz e entram no placar. Eles não precisam de chave da API.</p>
+        <div class="share-row">
+          <input id="shareLink" readonly />
+          <button id="btnCopy" class="primary">Copiar</button>
+        </div>
+        <div class="share-row">
+          <a id="btnWhats" class="btn whats" target="_blank" rel="noopener">WhatsApp</a>
+          <button id="btnShare" class="btn">Compartilhar…</button>
+        </div>
+      </div>
+      <div class="row center-row">
+        <button id="btnReplay" class="ghost">↻ Jogar de novo</button>
+        <a href="./" class="btn ghost">＋ Novo quiz</a>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal da chave -->
+  <dialog id="keyDialog">
+    <form method="dialog" class="card">
+      <h2>Chave da API da Anthropic</h2>
+      <p class="muted small">Só é necessária para <b>gerar</b> quizzes. Ela fica salva apenas neste navegador e vai direto para a API da Anthropic. Quem recebe um desafio não precisa dela.<br />
+        Crie uma em <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>.</p>
+      <input id="apiKey" type="password" placeholder="sk-ant-..." autocomplete="off" />
+      <div class="row end">
+        <button value="cancel" class="ghost">Cancelar</button>
+        <button id="btnSaveKey" value="save" class="primary">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

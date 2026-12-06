@@ -207,3 +207,48 @@ textarea { resize: vertical; min-height: 80px; line-height: 1.4; }
 .progress div { height: 100%; background: var(--ok); }
 
 .power-hint { color: rgba(255,255,255,.75); font-weight: 700; font-size: .9rem; }
+
+/* ---- Corrida ao vivo ---- */
+.race {
+  position: relative; margin: 12px 0 16px; padding: 8px 0; border-radius: 14px;
+  background: #e9f7e4; border: 3px solid #bfe3b3; overflow: hidden;
+}
+.race::after { /* linha de chegada quadriculada */
+  content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 14px;
+  background: repeating-conic-gradient(#1d1736 0 25%, #fff 0 50%) 0 0 / 14px 14px;
+}
+.lane { position: relative; height: 46px; border-bottom: 2px dashed #bfe3b3; }
+.lane:last-child { border-bottom: 0; }
+.runner {
+  --x: 0; position: absolute; top: 4px; display: flex; align-items: center; gap: 4px;
+  left: calc(6px + (100% - 190px) * var(--x)); transition: left 1.4s cubic-bezier(.3, .8, .3, 1);
+  white-space: nowrap;
+}
+.runner .avatar { font-size: 1.9rem; line-height: 1; display: inline-block; }
+.runner.running .avatar { animation: hop .45s ease-in-out infinite alternate; }
+.runner .pos { font-weight: 900; font-size: .8rem; color: var(--muted); min-width: 1.6em; text-align: right; }
+.runner .tag {
+  font-weight: 800; font-size: .8rem; background: #fff; color: var(--ink); padding: 2px 8px;
+  border-radius: 999px; box-shadow: 0 1px 3px #0002; max-width: 140px; overflow: hidden; text-overflow: ellipsis;
+}
+.lane.leader .pos::before { content: "👑"; }
+.lane.me { background: #fff6c9; }
+.lane.me .tag { background: var(--primary); color: #fff; }
+@keyframes hop { from { transform: translateY(0) rotate(-6deg); } to { transform: translateY(-6px) rotate(6deg); } }
+
+/* versão compacta na tela de jogo (fundo escuro) */
+.race.compact { background: #ffffff1a; border-color: #ffffff33; margin: 0 0 12px; padding: 2px 0; }
+.race.compact .lane { height: 34px; border-bottom-color: #ffffff26; }
+.race.compact .lane.me { background: #ffffff22; }
+.race.compact .runner { top: 3px; }
+.race.compact .runner .avatar { font-size: 1.4rem; }
+.race.compact .runner .pos { color: #fff; }
+.chip.me { background: var(--primary); color: #fff; }
+@media (prefers-reduced-motion: reduce) { .runner { transition: none; } .runner.running .avatar { animation: none; } }
+.play-head { flex-wrap: wrap; gap: 6px; }
+.pill { white-space: nowrap; }
+@media (max-width: 560px) {
+  .nav .lbl { display: none; }
+  .pill { padding: 5px 10px; font-size: .85rem; }
+}
+html { background: var(--bg); }

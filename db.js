@@ -1,5 +1,5 @@
 // Acesso ao Supabase pela API REST (PostgREST), sem biblioteca extra.
-import { SUPABASE_URL, SUPABASE_KEY } from "./config.js?v=7";
+import { SUPABASE_URL, SUPABASE_KEY } from "./config.js?v=8";
 
 export const enabled = Boolean(SUPABASE_URL && SUPABASE_KEY);
 const base = SUPABASE_URL.replace(/\/+$/, "") + "/rest/v1";

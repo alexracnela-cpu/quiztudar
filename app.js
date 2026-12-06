@@ -1,7 +1,7 @@
 // QuizTudar: gera quizzes a partir de um tema e/ou de PDF / PowerPoint / Excel usando a API da Anthropic,
 // e permite desafiar amigos por link. Com o Supabase configurado (config.js), o ranking é ao vivo
 // e os links são curtos; sem ele, o quiz e o placar viajam dentro do próprio link.
-import * as db from "./db.js?v=7";
+import * as db from "./db.js?v=8";
 
 const MODEL = "claude-opus-5-5";
 const MAX_TEXT_CHARS = 1_500_000; // ~400 mil tokens de texto extraído
@@ -601,6 +601,8 @@ function updatePlayHead() {
   const rank = state.room && !state.room.isHost ? roomRank() : null;
   $("qRank").hidden = !rank;
   if (rank) $("qRank").textContent = `🏅 ${rank.pos}º de ${rank.total}`;
+  if (rank) renderRace($("playRace"), roomPlayersWithMe(false), { meId: state.room.playerId, max: 5, running: true });
+  else $("playRace").hidden = true;
 }
 
 function startTimer() {
@@ -710,6 +712,7 @@ async function finishGame(forced = false) {
   $("shareLink").value = "Gerando link…";
   $("shareBox").hidden = false;
   $("roomStatus").hidden = true;
+  $("resRace").hidden = true;
   $("btnReplay").hidden = false;
   show("result");
   renderBoards();
@@ -783,6 +786,58 @@ function roomRank() {
   return { pos: others.filter((p) => p.points > state.score).length + 1, total: others.length + 1 };
 }
 
+/* --- Corrida ao vivo: cada jogador é um bichinho que avança conforme os pontos --- */
+
+const AVATARS = ["🐶", "🐱", "🦊", "🐼", "🐸", "🐵", "🐯", "🦁", "🐰", "🐨", "🐷", "🐔", "🦄", "🐙", "🐢", "🦖", "🐧", "🐻", "🐮", "🐲"];
+const avatarFor = (p) => AVATARS[(Number(p.id) * 7) % AVATARS.length];
+
+// Jogadores da sala com a minha pontuação local (mais atual que a do servidor).
+function roomPlayersWithMe(finished) {
+  return state.roomPlayers.map((p) => p.id === state.room?.playerId
+    ? { ...p, points: state.score, correct: state.correctCount, answered: state.answeredCount, finished: finished || p.finished } : p);
+}
+
+function renderRace(el, players, { meId = null, max = 0, running = false } = {}) {
+  el.hidden = !players.length;
+  const total = state.quiz.questions.length;
+  const ranked = [...players].sort((a, b) => b.points - a.points);
+  const pos = new Map(ranked.map((p, i) => [p.id, i + 1]));
+  // Raias em ordem fixa (ordem de entrada), para os bichinhos não trocarem de pista.
+  let shown = [...players].sort((a, b) => a.id - b.id);
+  if (max && shown.length > max) {
+    const keep = new Set(ranked.slice(0, max - 1).map((p) => p.id));
+    keep.add(meId != null && !keep.has(meId) ? meId : ranked[max - 1].id);
+    shown = shown.filter((p) => keep.has(p.id));
+  }
+  // A linha de chegada fica em ~800 pts por questão; se alguém passar disso, a pista "estica".
+  const goal = Math.max(total * 800, ranked[0]?.points || 0, 1);
+
+  const lanes = new Map([...el.children].map((c) => [c.dataset.id, c]));
+  shown.forEach((p, i) => {
+    const key = String(p.id);
+    let lane = lanes.get(key);
+    lanes.delete(key);
+    if (!lane) {
+      lane = document.createElement("div");
+      lane.className = "lane";
+      lane.dataset.id = key;
+      lane.innerHTML = `<div class="runner"><span class="pos"></span><span class="avatar"></span><span class="tag"></span></div>`;
+    }
+    if (el.children[i] !== lane) el.insertBefore(lane, el.children[i] || null);
+    const r = pos.get(p.id);
+    lane.classList.toggle("me", p.id === meId);
+    lane.classList.toggle("leader", r === 1 && p.points > 0);
+    const runner = lane.firstElementChild;
+    runner.style.setProperty("--x", Math.min(p.points / goal, 1).toFixed(4));
+    runner.classList.toggle("running", running && !p.finished);
+    runner.querySelector(".pos").textContent = `${r}º`;
+    runner.querySelector(".avatar").textContent = p.finished ? "🏁" : avatarFor(p);
+    runner.querySelector(".avatar").title = `${p.answered ?? 0}/${total} respondidas`;
+    runner.querySelector(".tag").textContent = `${p.name} · ${p.points}`;
+  });
+  for (const old of lanes.values()) old.remove();
+}
+
 async function pushProgress(finished) {
   if (!state.room || state.room.isHost) return;
   try {
@@ -843,19 +898,21 @@ function renderHost(rs) {
   $("btnHostEnd").hidden = st !== "playing";
 
   if (st === "lobby") {
+    $("hostRace").hidden = true;
     $("hostStatus").textContent = players.length ? `👥 ${players.length} na sala` : "Aguardando os jogadores entrarem…";
     $("hostPlayers").innerHTML = `<div class="chips">${players.map((p) =>
-      `<span class="chip">${escapeHtml(p.name)} <button data-kick="${p.id}" title="Remover ${escapeHtml(p.name)}">✕</button></span>`).join("")}</div>`;
+      `<span class="chip">${avatarFor(p)} ${escapeHtml(p.name)} <button data-kick="${p.id}" title="Remover ${escapeHtml(p.name)}">✕</button></span>`).join("")}</div>`;
     return;
   }
 
   const done = players.filter((p) => p.finished).length;
   $("hostStatus").textContent = st === "ended" ? "🏁 Fim de jogo!" : `🏃 Valendo! ${done} de ${players.length} terminaram`;
+  renderRace($("hostRace"), players, { running: st === "playing" });
   const medals = ["🥇", "🥈", "🥉"];
   $("hostPlayers").innerHTML = `<table class="host-table"><tbody>${players.map((p, i) => `
     <tr>
       <td>${medals[i] || i + 1}</td>
-      <td>${escapeHtml(p.name)} ${p.finished ? "✔" : ""}</td>
+      <td>${avatarFor(p)} ${escapeHtml(p.name)} ${p.finished ? "✔" : ""}</td>
       <td><div class="progress" title="${p.answered}/${total}"><div style="width:${(100 * p.answered) / total}%"></div></div></td>
       <td>${p.points} pts</td>
     </tr>`).join("")}</tbody></table>`;
@@ -959,7 +1016,8 @@ function onPlayerRoomState(rs) {
   if (screen === "wait") {
     if (rs.status === "playing") return startGame();
     if (rs.status === "ended") { stopRoom(); return joinFail("O anfitrião encerrou a sala."); }
-    $("waitPlayers").innerHTML = rs.players.map((p) => `<span class="chip">${escapeHtml(p.name)}</span>`).join("");
+    $("waitPlayers").innerHTML = rs.players.map((p) =>
+      `<span class="chip${p.id === state.room.playerId ? " me" : ""}">${avatarFor(p)} ${escapeHtml(p.name)}</span>`).join("");
   } else if (screen === "play") {
     if (rs.status === "ended") return finishGame(true);
     updatePlayHead();
@@ -979,10 +1037,10 @@ async function finishRoomGame(me, forced) {
 }
 
 function renderRoomResult() {
-  const players = state.roomPlayers.map((p) => p.id === state.room.playerId
-    ? { ...p, points: state.score, correct: state.correctCount, finished: true } : p);
-  players.sort((a, b) => b.points - a.points);
+  const players = roomPlayersWithMe(true);
   const ended = state.roomStatus === "ended";
+  renderRace($("resRace"), players, { meId: state.room.playerId, running: !ended });
+  players.sort((a, b) => b.points - a.points);
   const pos = players.findIndex((p) => p.id === state.room.playerId) + 1;
   const waiting = players.filter((p) => !p.finished).length;
   $("resTitle").textContent = ended

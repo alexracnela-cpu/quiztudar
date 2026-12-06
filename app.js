@@ -51,7 +51,9 @@ $("btnSettings").onclick = () => {
 $("keyDialog").addEventListener("close", () => {
   if ($("keyDialog").returnValue === "save") {
     localStorage.setItem("anthropicKey", $("apiKey").value.trim());
+    if (state.generateAfterKey && getKey()) generateQuiz();
   }
+  state.generateAfterKey = false;
 });
 
 /* ---------------- Upload de arquivos ---------------- */
@@ -80,7 +82,7 @@ function renderFiles() {
 }
 
 function updateGenerateButton() {
-  $("btnGenerate").disabled = state.files.length === 0 && !$("promptText").value.trim();
+  if (state.files.length || $("promptText").value.trim()) setError("");
 }
 $("promptText").oninput = updateGenerateButton;
 
@@ -209,8 +211,17 @@ Regras para cada questão:
 - "title": um título curto para o quiz.`;
 
 async function generateQuiz() {
+  if (!state.files.length && !$("promptText").value.trim()) {
+    setError("Escreva sobre o que é o quiz ou envie pelo menos um arquivo.");
+    $("promptText").focus();
+    return;
+  }
   const key = getKey();
-  if (!key) { $("keyDialog").showModal(); return; }
+  if (!key) {
+    state.generateAfterKey = true;
+    $("keyDialog").showModal();
+    return;
+  }
 
   const n = Math.min(50, Math.max(1, parseInt($("numQuestions").value, 10) || 10));
   const difficulty = $("difficulty").value;

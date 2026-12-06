@@ -156,3 +156,18 @@ textarea { resize: vertical; min-height: 80px; line-height: 1.4; }
 .prompt-field { margin-top: 18px; }
 .or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-weight: 800; margin: 16px 0 -4px; }
 .or::before, .or::after { content: ""; flex: 1; height: 2px; background: #eee8fb; }
+
+/* Navegação, ranking ao vivo e biblioteca */
+.nav { display: flex; gap: 8px; }
+.topbar .btn.ghost { color: #fff; }
+@media (max-width: 560px) { .nav .btn, .nav button { padding: 8px 10px; font-size: .85rem; } }
+.live-label { font-weight: 800; color: var(--bad); margin: 8px 0 0; animation: blink 2s infinite; }
+@keyframes blink { 50% { opacity: .5; } }
+.lobby-share { margin-top: 14px; }
+.lib-list { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 10px; }
+.lib-list li { background: #f3f0fb; border-radius: 12px; padding: 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.lib-info { flex: 1; min-width: 200px; }
+.lib-info strong { display: block; font-size: 1.05rem; }
+.lib-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.lib-actions button { padding: 8px 12px; }
+.lib-actions .del { background: transparent; color: var(--bad); }

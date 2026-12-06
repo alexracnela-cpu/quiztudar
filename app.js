@@ -1,30 +1,49 @@
-// QuizTudar: gera quizzes a partir de PDF / PowerPoint / Excel usando a API da Anthropic,
-// e permite desafiar amigos por link (o quiz e o placar ficam dentro do próprio link).
+// QuizTudar: gera quizzes a partir de um tema e/ou de PDF / PowerPoint / Excel usando a API da Anthropic,
+// e permite desafiar amigos por link. Com o Supabase configurado (config.js), o ranking é ao vivo
+// e os links são curtos; sem ele, o quiz e o placar viajam dentro do próprio link.
+import * as db from "./db.js?v=4";
 
 const MODEL = "claude-opus-5-5";
 const MAX_TEXT_CHARS = 1_500_000; // ~400 mil tokens de texto extraído
 const MAX_BOARD = 30;
+const POLL_MS = 5000;
 const SHAPES = ["▲", "◆", "●", "■"];
 
 const $ = (id) => document.getElementById(id);
-const screens = ["setup", "loading", "lobby", "play", "result"];
+const screens = ["setup", "loading", "lobby", "play", "result", "library"];
 
 const state = {
   files: [],
-  quiz: null,        // { title, timeLimit, questions: [{question, correct, wrong[3], explanation, source}] }
-  board: [],         // [{ n: nome, p: pontos, k: acertos }]
+  quiz: null,        // { id, title, timeLimit, questions: [{question, correct, wrong[3], explanation, source}] }
+  localBoard: [],    // placar que veio dentro do link (modo sem Supabase)
+  board: [],         // placar exibido: [{ n: nome, p: pontos, k: acertos }]
+  link: "",
   fromChallenge: false,
   player: "",
   idx: 0,
   score: 0,
   correctCount: 0,
   timer: null,
+  poll: null,
   qStart: 0,
 };
 
 function show(name) {
+  stopPolling();
   for (const s of screens) $("screen-" + s).hidden = s !== name;
   window.scrollTo(0, 0);
+}
+
+function newId() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  return Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => chars[b % chars.length]).join("");
+}
+
+function setQuiz(quiz, localBoard = []) {
+  state.quiz = quiz;
+  state.localBoard = localBoard;
+  state.board = mergeBoards(localBoard);
+  state.link = "";
 }
 
 function escapeHtml(s) {
@@ -268,13 +287,14 @@ async function generateQuiz() {
       .map((q) => ({ ...q, wrong: q.wrong.slice(0, 3) }));
     if (!questions.length) throw new Error("Nenhuma questão válida foi gerada. Tente novamente.");
 
-    state.quiz = {
+    setQuiz({
+      id: newId(),
       title: $("quizTitle").value.trim() || data.title || "Quiz",
       timeLimit: Number($("timeLimit").value),
       questions,
-    };
-    state.board = [];
+    });
     state.fromChallenge = false;
+    libUpsert(state.quiz, { origin: "criado" });
     openLobby();
   } catch (err) {
     show("setup");
@@ -295,7 +315,7 @@ function describeError(err) {
 
 $("btnGenerate").onclick = generateQuiz;
 
-/* ---------------- Link de desafio ---------------- */
+/* ---------------- Links de desafio ---------------- */
 
 const toB64url = (bytes) => {
   let s = "";
@@ -306,18 +326,26 @@ const fromB64url = (str) => {
   const s = atob(str.replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from(s, (c) => c.charCodeAt(0));
 };
+const baseUrl = () => location.origin + location.pathname;
+
+// Links antigos (sem id) ganham um id fixo derivado das próprias perguntas.
+async function hashId(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(value)));
+  return toB64url(new Uint8Array(digest)).slice(0, 12);
+}
 
 async function encodeChallenge() {
   const payload = {
-    v: 1,
+    v: 2,
+    i: state.quiz.id,
     t: state.quiz.title,
     tl: state.quiz.timeLimit,
     q: state.quiz.questions.map((q) => [q.question, q.correct, q.wrong, q.explanation, q.source]),
-    b: state.board.slice(0, MAX_BOARD),
+    b: state.localBoard.slice(0, MAX_BOARD),
   };
   const raw = new TextEncoder().encode(JSON.stringify(payload));
   const compressed = await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer();
-  return `${location.origin}${location.pathname}#c=${toB64url(new Uint8Array(compressed))}`;
+  return `${baseUrl()}#c=${toB64url(new Uint8Array(compressed))}`;
 }
 
 async function decodeChallenge(code) {
@@ -325,6 +353,7 @@ async function decodeChallenge(code) {
   const p = JSON.parse(await new Response(stream).text());
   return {
     quiz: {
+      id: p.i || (await hashId(p.q)),
       title: p.t,
       timeLimit: p.tl,
       questions: p.q.map(([question, correct, wrong, explanation, source]) => ({ question, correct, wrong, explanation, source })),
@@ -333,7 +362,47 @@ async function decodeChallenge(code) {
   };
 }
 
-/* ---------------- Lobby / placar ---------------- */
+// Com Supabase: link curto (#q=id). Sem ele (ou se falhar): quiz + placar dentro do link (#c=...).
+async function getLink() {
+  if (db.enabled) {
+    if (!state.link) {
+      try {
+        await db.saveQuiz(state.quiz);
+        state.link = `${baseUrl()}#q=${state.quiz.id}`;
+      } catch (err) {
+        console.warn("Supabase indisponível, usando link completo.", err);
+      }
+    }
+    if (state.link) return state.link;
+  }
+  return encodeChallenge(); // muda a cada partida, pois leva o placar junto
+}
+
+function setupShare(link, msg, { copyBtn, whatsBtn, shareBtn }) {
+  copyBtn.onclick = async () => {
+    await navigator.clipboard.writeText(link);
+    const label = copyBtn.textContent;
+    copyBtn.textContent = "Copiado! ✔";
+    setTimeout(() => (copyBtn.textContent = label), 1800);
+  };
+  whatsBtn.href = `https://wa.me/?text=${encodeURIComponent(`${msg} ${link}`)}`;
+  if (shareBtn) {
+    shareBtn.hidden = !navigator.share;
+    shareBtn.onclick = () => navigator.share({ title: "QuizTudar", text: msg, url: link }).catch(() => {});
+  }
+}
+
+/* ---------------- Placar ---------------- */
+
+// Junta placares e mantém só a melhor pontuação de cada nome.
+function mergeBoards(...lists) {
+  const best = new Map();
+  for (const r of lists.flat()) {
+    const cur = best.get(r.n);
+    if (!cur || r.p > cur.p) best.set(r.n, { n: r.n, p: r.p, k: r.k });
+  }
+  return [...best.values()].sort((a, b) => b.p - a.p);
+}
 
 function boardHtml(board, meName) {
   if (!board.length) return "";
@@ -348,18 +417,63 @@ function boardHtml(board, meName) {
     </li>`).join("")}</ol>`;
 }
 
-function openLobby() {
+function renderBoards() {
+  for (const el of document.querySelectorAll(".live-label")) el.hidden = !db.enabled;
+  if (!$("screen-lobby").hidden) {
+    $("lobbyBoard").innerHTML = boardHtml(state.board);
+    const leader = state.board[0];
+    $("challengeBanner").hidden = !state.fromChallenge;
+    $("challengeBanner").textContent = leader
+      ? `⚔️ ${leader.n} te desafiou! Consegue passar de ${leader.p} pontos?`
+      : "⚔️ Você recebeu um desafio!";
+  }
+  if (!$("screen-result").hidden) {
+    const pos = state.board.findIndex((r) => r.n === state.player) + 1;
+    $("resTitle").textContent = state.board.length > 1
+      ? (pos === 1 ? "🏆 Você está em 1º lugar!" : `Você está em ${pos}º lugar`)
+      : "Quiz concluído!";
+    $("resBoard").innerHTML = boardHtml(state.board, state.player);
+  }
+}
+
+async function refreshBoard() {
+  if (!db.enabled || !state.quiz) return;
+  try {
+    const live = await db.getScores(state.quiz.id);
+    state.board = mergeBoards(state.localBoard, state.board, live);
+    renderBoards();
+  } catch (err) {
+    console.warn("Não foi possível atualizar o ranking.", err);
+  }
+}
+
+function startPolling() {
+  stopPolling();
+  if (!db.enabled) return;
+  refreshBoard();
+  state.poll = setInterval(refreshBoard, POLL_MS);
+}
+
+function stopPolling() {
+  clearInterval(state.poll);
+  state.poll = null;
+}
+
+/* ---------------- Lobby ---------------- */
+
+async function openLobby() {
   const q = state.quiz;
   $("lobbyTitle").textContent = q.title;
   $("lobbyInfo").textContent = `${q.questions.length} questões · ${q.timeLimit ? q.timeLimit + " s por questão" : "sem limite de tempo"}`;
-  const leader = state.board[0];
-  $("challengeBanner").hidden = !state.fromChallenge;
-  if (leader) $("challengeBanner").textContent = `⚔️ ${leader.n} te desafiou! Consegue passar de ${leader.p} pontos?`;
-  else if (state.fromChallenge) $("challengeBanner").textContent = "⚔️ Você recebeu um desafio!";
-  $("lobbyBoard").innerHTML = boardHtml(state.board);
   $("playerName").value = localStorage.getItem("playerName") || "";
   show("lobby");
+  renderBoards();
+  startPolling();
   $("playerName").focus();
+
+  const link = await getLink();
+  setupShare(link, `Te desafio no quiz "${q.title}"! ⚔️`, { copyBtn: $("btnLobbyCopy"), whatsBtn: $("btnLobbyWhats") });
+  if (state.link) history.replaceState(null, "", state.link);
 }
 
 $("btnStart").onclick = () => {
@@ -466,52 +580,145 @@ $("btnNext").onclick = () => {
 async function finishGame() {
   const total = state.quiz.questions.length;
   const me = { n: state.player, p: state.score, k: state.correctCount };
+  state.localBoard = mergeBoards(state.localBoard, [me]);
+  state.board = mergeBoards(state.board, [me]);
 
-  // Mantém só a melhor pontuação de cada nome
-  const prev = state.board.find((r) => r.n === me.n);
-  if (!prev) state.board.push(me);
-  else if (me.p > prev.p) Object.assign(prev, me);
-  state.board.sort((a, b) => b.p - a.p);
-
-  const pos = state.board.findIndex((r) => r.n === me.n) + 1;
-  $("resTitle").textContent = state.board.length > 1
-    ? (pos === 1 ? "🏆 Você está em 1º lugar!" : `Você ficou em ${pos}º lugar`)
-    : "Quiz concluído!";
   $("resSummary").textContent = `${state.score} pts · ${state.correctCount}/${total} acertos`;
-  $("resBoard").innerHTML = boardHtml(state.board, me.n);
+  $("liveNote").hidden = true;
+  $("shareLink").value = "Gerando link…";
   show("result");
+  renderBoards();
+  libUpsert(state.quiz, { best: state.score, played: Date.now() });
 
-  const link = await encodeChallenge();
+  if (db.enabled) {
+    try {
+      await db.addScore(state.quiz.id, me);
+    } catch (err) {
+      console.warn(err);
+      $("liveNote").textContent = "Não foi possível registrar sua pontuação no ranking online.";
+      $("liveNote").hidden = false;
+    }
+  }
+
+  const link = await getLink();
   $("shareLink").value = link;
-  const msg = `${me.n} fez ${state.score} pontos no quiz "${state.quiz.title}". Duvido você passar! ⚔️ ${link}`;
-  $("btnWhats").href = `https://wa.me/?text=${encodeURIComponent(msg)}`;
-  $("btnShare").hidden = !navigator.share;
-  $("btnShare").onclick = () => navigator.share({ title: "QuizTudar", text: msg }).catch(() => {});
+  $("shareHint").hidden = Boolean(state.link);
+  setupShare(link, `${me.n} fez ${state.score} pontos no quiz "${state.quiz.title}". Duvido você passar! ⚔️`, {
+    copyBtn: $("btnCopy"), whatsBtn: $("btnWhats"), shareBtn: $("btnShare"),
+  });
   history.replaceState(null, "", link);
+  libUpsert(state.quiz, { link: state.link || "" });
+  startPolling();
 }
 
-$("btnCopy").onclick = async () => {
-  await navigator.clipboard.writeText($("shareLink").value);
-  $("btnCopy").textContent = "Copiado! ✔";
-  setTimeout(() => ($("btnCopy").textContent = "Copiar"), 1800);
-};
 $("btnReplay").onclick = openLobby;
 
-/* ---------------- Inicialização ---------------- */
+/* ---------------- Meus quizzes (salvos neste navegador) ---------------- */
+
+const LIB_KEY = "quiztudar:library";
+
+function libLoad() {
+  try { return JSON.parse(localStorage.getItem(LIB_KEY)) || []; } catch { return []; }
+}
+
+function libSave(list) {
+  while (list.length) {
+    try { localStorage.setItem(LIB_KEY, JSON.stringify(list)); return; }
+    catch { list.pop(); } // armazenamento cheio: descarta o mais antigo
+  }
+}
+
+function libUpsert(quiz, patch = {}) {
+  const list = libLoad();
+  const i = list.findIndex((e) => e.id === quiz.id);
+  const entry = i >= 0 ? list.splice(i, 1)[0] : { id: quiz.id, created: Date.now(), origin: "recebido", best: null };
+  const prevBest = entry.best;
+  const prevLink = entry.link;
+  Object.assign(entry, patch, {
+    title: quiz.title,
+    quiz: { id: quiz.id, title: quiz.title, timeLimit: quiz.timeLimit, questions: quiz.questions },
+  });
+  if (patch.best !== undefined) entry.best = Math.max(prevBest ?? 0, patch.best);
+  if (!entry.link && prevLink) entry.link = prevLink; // não apaga um link curto já salvo
+  list.unshift(entry);
+  libSave(list.slice(0, 100));
+}
+
+function renderLibrary() {
+  const list = libLoad();
+  $("libEmpty").hidden = list.length > 0;
+  const fmt = (t) => new Date(t).toLocaleDateString("pt-BR");
+  $("libList").innerHTML = list.map((e) => `
+    <li data-id="${escapeHtml(e.id)}">
+      <div class="lib-info">
+        <strong>${escapeHtml(e.title)}</strong>
+        <span class="muted small">${e.quiz.questions.length} questões · ${e.origin === "criado" ? "criado" : "recebido"} em ${fmt(e.created)}
+        ${e.best !== null && e.best !== undefined ? ` · seu melhor: <b>${e.best} pts</b>` : " · ainda não jogado"}</span>
+      </div>
+      <div class="lib-actions">
+        <button data-act="play" class="primary">▶ Jogar / ranking</button>
+        <button data-act="copy">🔗 Copiar link</button>
+        <button data-act="del" class="del" title="Remover da lista">🗑</button>
+      </div>
+    </li>`).join("");
+}
+
+$("libList").onclick = async (ev) => {
+  const btn = ev.target.closest("button");
+  if (!btn) return;
+  const id = btn.closest("li").dataset.id;
+  const entry = libLoad().find((e) => e.id === id);
+  if (!entry) return;
+  if (btn.dataset.act === "del") {
+    if (!confirm(`Remover "${entry.title}" da sua lista? (O link continua funcionando.)`)) return;
+    libSave(libLoad().filter((e) => e.id !== id));
+    renderLibrary();
+    return;
+  }
+  setQuiz(entry.quiz);
+  state.fromChallenge = false;
+  if (btn.dataset.act === "copy") {
+    const link = await getLink();
+    await navigator.clipboard.writeText(link);
+    btn.textContent = "Copiado! ✔";
+    setTimeout(() => (btn.textContent = "🔗 Copiar link"), 1800);
+    return;
+  }
+  openLobby();
+};
+
+/* ---------------- Inicialização / rotas ---------------- */
+
+function failToSetup(msg) {
+  show("setup");
+  setError(msg);
+}
 
 async function init() {
-  const m = location.hash.match(/^#c=([\w-]+)$/);
-  if (!m) { show("setup"); return; }
+  const hash = location.hash;
+  if (hash === "#meus") { show("library"); renderLibrary(); return; }
+
+  const short = hash.match(/^#q=([\w-]+)$/);
+  const full = hash.match(/^#c=([\w-]+)$/);
+  if (!short && !full) { show("setup"); return; }
+
   try {
-    const { quiz, board } = await decodeChallenge(m[1]);
-    state.quiz = quiz;
-    state.board = board;
+    if (short) {
+      if (!db.enabled) return failToSetup("Este link precisa do ranking online, que não está configurado neste site.");
+      const quiz = await db.loadQuiz(short[1]);
+      if (!quiz) return failToSetup("Quiz não encontrado. Confira se o link está completo.");
+      setQuiz(quiz);
+      state.link = `${baseUrl()}#q=${quiz.id}`;
+    } else {
+      const { quiz, board } = await decodeChallenge(full[1]);
+      setQuiz(quiz, board);
+    }
     state.fromChallenge = true;
+    libUpsert(state.quiz, {});
     openLobby();
   } catch (err) {
     console.error(err);
-    show("setup");
-    setError("O link de desafio está incompleto ou corrompido. Peça para reenviarem.");
+    failToSetup("Não foi possível abrir este desafio: o link está incompleto ou a conexão falhou.");
   }
 }
 

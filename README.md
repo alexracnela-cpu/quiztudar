@@ -10,13 +10,24 @@ Crie um quiz de múltipla escolha a partir de um tema escrito por você ou de ar
 - **A IA** (Claude, da Anthropic) lê o material e escreve as questões, cada uma com 1 resposta certa e 3 erradas plausíveis.
 - **No jogo**, as 4 opções aparecem em ordem aleatória. Se você errar, o app mostra a resposta certa e explica por que ela é a correta, indicando a fonte (arquivo, página ou slide).
 - **Pontuação**: quanto mais rápido você acerta, mais pontos ganha.
-- **Desafiar amigos**: no final, copie o link ou mande pelo WhatsApp. O link carrega o quiz e o placar. Seu amigo joga o mesmo quiz, entra no placar e pode mandar o link atualizado de volta. Os amigos não precisam de chave da API.
+- **Desafiar amigos**: copie o link (já na tela inicial do quiz ou no fim do jogo) ou mande pelo WhatsApp. Os amigos não precisam de chave da API.
+- **Meus quizzes**: lista dos quizzes que você criou ou jogou neste navegador, com sua melhor pontuação. Dali você joga de novo, vê o ranking ou copia o link.
+- **Ranking ao vivo** (opcional, com Supabase): todo mundo que joga pelo mesmo link entra no mesmo placar, que se atualiza sozinho, e os links ficam curtos. Sem o Supabase, o quiz e o placar vão dentro do link, e o amigo precisa devolver o link para você ver o placar atualizado.
 
 ## Publicar no GitHub Pages
 
 1. Crie um repositório no GitHub e envie estes arquivos para ele.
 2. No repositório, abra **Settings → Pages → Build and deployment → Source: Deploy from a branch**, escolha a branch `main` e a pasta `/ (root)`.
 3. O site vai ficar em `https://<seu-usuario>.github.io/<nome-do-repositorio>/`.
+
+## Ranking ao vivo (Supabase)
+
+1. Crie uma conta grátis em https://supabase.com e um projeto novo.
+2. No projeto, abra **SQL Editor → New query**, cole o conteúdo de [supabase.sql](supabase.sql) e clique em **Run**.
+3. Em **Project Settings → API**, copie a **Project URL** e a chave **publishable** (ou **anon public**).
+4. Cole os dois valores em [config.js](config.js) e publique.
+
+Os dois valores são públicos por natureza. O que protege o banco são as regras do supabase.sql: qualquer pessoa pode ler e adicionar quizzes e pontuações, mas ninguém consegue alterar nem apagar nada. Como o placar é aberto, alguém mal-intencionado conseguiria inserir uma pontuação falsa, o que é aceitável para jogar entre amigos.
 
 ## Chave da API
 

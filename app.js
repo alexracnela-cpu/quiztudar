@@ -1,4 +1,4 @@
-// QuizDesafio: gera quizzes a partir de PDF / PowerPoint / Excel usando a API da Anthropic,
+// QuizTudar: gera quizzes a partir de PDF / PowerPoint / Excel usando a API da Anthropic,
 // e permite desafiar amigos por link (o quiz e o placar ficam dentro do próprio link).
 
 const MODEL = "claude-opus-5-5";
@@ -461,7 +461,7 @@ async function finishGame() {
   const msg = `${me.n} fez ${state.score} pontos no quiz "${state.quiz.title}". Duvido você passar! ⚔️ ${link}`;
   $("btnWhats").href = `https://wa.me/?text=${encodeURIComponent(msg)}`;
   $("btnShare").hidden = !navigator.share;
-  $("btnShare").onclick = () => navigator.share({ title: "QuizDesafio", text: msg }).catch(() => {});
+  $("btnShare").onclick = () => navigator.share({ title: "QuizTudar", text: msg }).catch(() => {});
   history.replaceState(null, "", link);
 }
 

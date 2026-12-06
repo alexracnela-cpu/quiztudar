@@ -1,4 +1,6 @@
-# QuizDesafio
+# QuizTudar
+
+Site: https://alexracnela-cpu.github.io/quiztudar/
 
 Transforme arquivos em PDF, PowerPoint (.pptx) e Excel (.xlsx, .xls, .csv) em um quiz de múltipla escolha e desafie seus amigos por link.
 

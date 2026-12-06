@@ -7,7 +7,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚔️</text></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=6" />
+  <link rel="stylesheet" href="style.css?v=7" />
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
@@ -15,6 +15,7 @@
   <header class="topbar">
     <a href="./" class="logo">Quiz<span>Tudar</span></a>
     <nav class="nav">
+      <a href="#entrar" class="btn ghost">🎮 Entrar numa sala</a>
       <a href="#meus" class="btn ghost">📚 Meus quizzes</a>
       <button id="btnSettings" class="ghost" title="Configurar chave da API">⚙️ Chave da API</button>
     </nav>
@@ -63,6 +64,10 @@
           </select>
         </label>
       </div>
+      <label class="check">
+        <input id="powerupsOn" type="checkbox" checked />
+        <span>⚡ Power-ups ligados <span class="muted small">(50/50, pontos em dobro, +15 s e segunda chance)</span></span>
+      </label>
       <label class="field">
         <span>Título do quiz (opcional)</span>
         <input id="quizTitle" type="text" placeholder="Ex.: Revisão de Finanças — Cap. 3" />
@@ -95,21 +100,76 @@
         <button id="btnLobbyCopy" class="btn">🔗 Copiar link do desafio</button>
         <a id="btnLobbyWhats" class="btn whats" target="_blank" rel="noopener">WhatsApp</a>
       </div>
+      <div id="liveBox" class="live-box" hidden>
+        <h3>📡 Partida ao vivo</h3>
+        <p class="muted small">Crie uma sala com código: os amigos entram, você dá a largada e todos jogam ao mesmo tempo, com ranking ao vivo.</p>
+        <button id="btnHostLive" class="primary">📡 Criar sala ao vivo</button>
+        <p id="hostError" class="error small" hidden></p>
+      </div>
+    </section>
+
+    <!-- 3b. Anfitrião da sala ao vivo -->
+    <section id="screen-host" class="screen card center" hidden>
+      <p class="muted">Sala ao vivo · <span id="hostQuizTitle"></span></p>
+      <p class="muted small">Entre em <b id="hostJoinUrl"></b> e digite o código:</p>
+      <div id="hostCode" class="room-code"></div>
+      <div class="share-row">
+        <button id="btnHostCopy" class="btn">🔗 Copiar link da sala</button>
+        <a id="btnHostWhats" class="btn whats" target="_blank" rel="noopener">WhatsApp</a>
+        <a id="btnHostPlay" class="btn" target="_blank" rel="noopener">🎮 Jogar também (nova aba)</a>
+      </div>
+      <h2 id="hostStatus" class="host-status"></h2>
+      <div id="hostPlayers"></div>
+      <div class="row center-row">
+        <button id="btnHostStart" class="primary big">🚀 Iniciar jogo</button>
+        <button id="btnHostEnd" class="ghost" hidden>⏹ Encerrar jogo</button>
+      </div>
+      <p id="hostMsg" class="error small" hidden></p>
+    </section>
+
+    <!-- 3c. Entrar numa sala -->
+    <section id="screen-join" class="screen card center" hidden>
+      <h1>🎮 Entrar numa sala</h1>
+      <p class="muted">Digite o código que aparece na tela de quem criou a sala.</p>
+      <label class="field narrow">
+        <span>Código da sala</span>
+        <input id="joinCode" class="code-input" type="text" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off" />
+      </label>
+      <label class="field narrow">
+        <span>Seu nome</span>
+        <input id="joinName" type="text" maxlength="24" placeholder="Como quer aparecer no placar?" />
+      </label>
+      <button id="btnJoin" class="primary big">Entrar</button>
+      <p id="joinError" class="error" hidden></p>
+    </section>
+
+    <!-- 3d. Esperando o anfitrião -->
+    <section id="screen-wait" class="screen card center" hidden>
+      <div class="spinner"></div>
+      <h2>Você está dentro! 🎉</h2>
+      <p class="muted">Aguardando o anfitrião iniciar o jogo…</p>
+      <p class="muted small">Sala <b id="waitCode"></b> · <span id="waitTitle"></span></p>
+      <div id="waitPlayers" class="chips"></div>
     </section>
 
     <!-- 4. Jogo -->
     <section id="screen-play" class="screen" hidden>
       <div class="play-head">
         <span id="qCounter" class="pill"></span>
+        <span id="qStreak" class="pill streak" hidden></span>
+        <span id="qRank" class="pill" hidden></span>
         <span id="qScore" class="pill">0 pts</span>
       </div>
       <div class="timer"><div id="timerBar"></div></div>
       <div class="question card"><h2 id="qText"></h2></div>
+      <div id="powerBar" class="power-bar"></div>
+      <p id="powerMsg" class="power-msg" hidden></p>
       <div id="options" class="options"></div>
       <div id="feedback" class="feedback card" hidden>
         <h3 id="fbTitle"></h3>
         <p id="fbText"></p>
         <p id="fbSource" class="muted small"></p>
+        <p id="fbBonus" class="bonus" hidden></p>
         <button id="btnNext" class="primary">Próxima ➜</button>
       </div>
     </section>
@@ -121,7 +181,8 @@
       <p class="live-label" hidden>🔴 Ranking ao vivo</p>
       <div id="resBoard"></div>
       <p id="liveNote" class="error small" hidden></p>
-      <div class="share">
+      <p id="roomStatus" class="banner" hidden></p>
+      <div id="shareBox" class="share">
         <h3>⚔️ Desafie seus amigos</h3>
         <p class="muted">Envie o link: eles jogam o mesmo quiz e entram no placar. Eles não precisam de chave da API.</p>
         <p id="shareHint" class="muted small" hidden>Sem ranking online: peça para seu amigo te mandar o link de volta depois de jogar, assim você vê o placar atualizado.</p>
@@ -162,6 +223,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="app.js?v=6"></script>
+  <script type="module" src="app.js?v=7"></script>
 </body>
 </html>

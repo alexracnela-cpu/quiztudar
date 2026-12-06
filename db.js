@@ -1,5 +1,5 @@
 // Acesso ao Supabase pela API REST (PostgREST), sem biblioteca extra.
-import { SUPABASE_URL, SUPABASE_KEY } from "./config.js?v=5";
+import { SUPABASE_URL, SUPABASE_KEY } from "./config.js?v=7";
 
 export const enabled = Boolean(SUPABASE_URL && SUPABASE_KEY);
 const base = SUPABASE_URL.replace(/\/+$/, "") + "/rest/v1";
@@ -13,13 +13,18 @@ function headers(extra = {}) {
 
 async function request(path, options = {}) {
   const res = await fetch(base + path, { ...options, headers: headers(options.headers) });
+  const text = await res.text();
   if (!res.ok) {
-    const err = new Error(`Supabase ${res.status}: ${await res.text()}`);
+    let message = text;
+    try { message = JSON.parse(text).message || text; } catch {}
+    const err = new Error(message);
     err.status = res.status;
     throw err;
   }
-  return res.status === 204 || res.status === 201 ? null : res.json();
+  return text ? JSON.parse(text) : null;
 }
+
+/* ---- Quizzes e ranking permanente ---- */
 
 export async function saveQuiz(quiz) {
   try {
@@ -28,7 +33,7 @@ export async function saveQuiz(quiz) {
       headers: { Prefer: "return=minimal" },
       body: JSON.stringify({
         id: quiz.id,
-        data: { title: quiz.title, timeLimit: quiz.timeLimit, questions: quiz.questions },
+        data: { title: quiz.title, timeLimit: quiz.timeLimit, powerups: quiz.powerups !== false, questions: quiz.questions },
       }),
     });
   } catch (err) {
@@ -55,3 +60,15 @@ export async function getScores(quizId) {
   );
   return rows.map((r) => ({ n: r.name, p: r.points, k: r.correct }));
 }
+
+/* ---- Salas ao vivo (funções do supabase-ao-vivo.sql) ---- */
+
+const rpc = (fn, args) => request(`/rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
+
+export const createRoom = (quizId, secret) => rpc("create_room", { p_quiz_id: quizId, p_secret: secret });
+export const joinRoom = (code, name, secret) => rpc("join_room", { p_code: code, p_name: name, p_secret: secret });
+export const roomState = (code) => rpc("room_state", { p_code: code });
+export const setRoomStatus = (code, secret, status) => rpc("set_room_status", { p_code: code, p_secret: secret, p_status: status });
+export const kickPlayer = (code, secret, id) => rpc("kick_player", { p_code: code, p_secret: secret, p_id: id });
+export const updateProgress = (id, secret, { points, correct, answered, finished }) =>
+  rpc("update_progress", { p_id: id, p_secret: secret, p_points: points, p_correct: correct, p_answered: answered, p_finished: finished });

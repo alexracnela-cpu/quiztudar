@@ -16,6 +16,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -173,3 +174,36 @@ textarea { resize: vertical; min-height: 80px; line-height: 1.4; }
 .lib-actions .del { background: transparent; color: var(--bad); }
 
 .empty-board { background: #f3f0fb; border-radius: 12px; padding: 12px 16px; max-width: 480px; margin: 12px auto 0; }
+
+/* Power-ups */
+.check { display: flex; gap: 10px; align-items: center; margin-top: 16px; font-weight: 800; cursor: pointer; }
+.check input { width: 20px; height: 20px; accent-color: var(--primary); }
+.power-bar { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 12px; min-height: 0; }
+.power {
+  background: linear-gradient(135deg, #ffd23f, #ff9f1c); color: #3a2300; padding: 8px 14px;
+  border-radius: 99px; box-shadow: 0 3px 0 #c77700; font-size: .95rem;
+}
+.power:hover:not(:disabled) { filter: brightness(1.07); }
+.power.armed { background: linear-gradient(135deg, #7dffb0, #26b562); box-shadow: 0 3px 0 #17803f; color: #062b14; }
+.power-msg { text-align: center; color: #ffd23f; font-weight: 800; margin: 8px 0 0; }
+.opt.removed { opacity: .15; }
+.pill.streak { background: #ff7a1a; }
+.bonus { font-weight: 800; color: var(--primary-d); margin: 4px 0; }
+
+/* Ao vivo */
+.live-box { margin-top: 22px; padding-top: 18px; border-top: 2px solid #eee8fb; }
+.live-box h3 { margin: 0 0 4px; }
+.room-code { font-size: 3.6rem; font-weight: 900; letter-spacing: .3em; color: var(--primary-d); margin: 4px 0 10px; padding-left: .3em; }
+.code-input { font-size: 1.6rem; letter-spacing: .3em; text-align: center; font-weight: 900; }
+.host-status { margin: 22px 0 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
+.chip { background: #f3f0fb; border-radius: 99px; padding: 8px 14px; font-weight: 800; display: inline-flex; gap: 6px; align-items: center; animation: pop .35s; }
+.chip button { padding: 0 4px; background: transparent; color: var(--bad); }
+.host-table { width: 100%; max-width: 640px; margin: 10px auto 0; border-collapse: separate; border-spacing: 0 6px; text-align: left; }
+.host-table td { background: #f3f0fb; padding: 10px 12px; font-weight: 800; }
+.host-table td:first-child { border-radius: 12px 0 0 12px; width: 40px; text-align: center; }
+.host-table td:last-child { border-radius: 0 12px 12px 0; text-align: right; color: var(--primary-d); white-space: nowrap; }
+.progress { height: 10px; background: #e2dbf5; border-radius: 99px; overflow: hidden; min-width: 80px; }
+.progress div { height: 100%; background: var(--ok); }
+
+.power-hint { color: rgba(255,255,255,.75); font-weight: 700; font-size: .9rem; }

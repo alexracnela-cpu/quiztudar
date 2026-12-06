@@ -1,7 +1,7 @@
 // QuizTudar: gera quizzes a partir de um tema e/ou de PDF / PowerPoint / Excel usando a API da Anthropic,
 // e permite desafiar amigos por link. Com o Supabase configurado (config.js), o ranking é ao vivo
 // e os links são curtos; sem ele, o quiz e o placar viajam dentro do próprio link.
-import * as db from "./db.js?v=5";
+import * as db from "./db.js?v=7";
 
 const MODEL = "claude-opus-5-5";
 const MAX_TEXT_CHARS = 1_500_000; // ~400 mil tokens de texto extraído
@@ -10,7 +10,7 @@ const POLL_MS = 5000;
 const SHAPES = ["▲", "◆", "●", "■"];
 
 const $ = (id) => document.getElementById(id);
-const screens = ["setup", "loading", "lobby", "play", "result", "library"];
+const screens = ["setup", "loading", "lobby", "host", "join", "wait", "play", "result", "library"];
 
 const state = {
   files: [],
@@ -26,6 +26,14 @@ const state = {
   timer: null,
   poll: null,
   qStart: 0,
+  questions: [],     // perguntas na ordem deste jogador (embaralhadas)
+  streak: 0,
+  powers: [],        // power-ups na mão
+  armed: { double: false, second: false },
+  room: null,        // sala ao vivo: { code, secret, isHost, playerId }
+  roomPoll: null,
+  roomPlayers: [],
+  roomStatus: "",
 };
 
 function show(name) {
@@ -291,6 +299,7 @@ async function generateQuiz() {
       id: newId(),
       title: $("quizTitle").value.trim() || data.title || "Quiz",
       timeLimit: Number($("timeLimit").value),
+      powerups: $("powerupsOn").checked,
       questions,
     });
     state.fromChallenge = false;
@@ -340,6 +349,7 @@ async function encodeChallenge() {
     i: state.quiz.id,
     t: state.quiz.title,
     tl: state.quiz.timeLimit,
+    pu: state.quiz.powerups === false ? 0 : 1,
     q: state.quiz.questions.map((q) => [q.question, q.correct, q.wrong, q.explanation, q.source]),
     b: state.localBoard.slice(0, MAX_BOARD),
   };
@@ -356,6 +366,7 @@ async function decodeChallenge(code) {
       id: p.i || (await hashId(p.q)),
       title: p.t,
       timeLimit: p.tl,
+      powerups: p.pu !== 0,
       questions: p.q.map(([question, correct, wrong, explanation, source]) => ({ question, correct, wrong, explanation, source })),
     },
     board: p.b || [],
@@ -470,6 +481,7 @@ async function openLobby() {
   $("lobbyTitle").textContent = q.title;
   $("lobbyInfo").textContent = `${q.questions.length} questões · ${q.timeLimit ? q.timeLimit + " s por questão" : "sem limite de tempo"}`;
   $("playerName").value = localStorage.getItem("playerName") || "";
+  $("liveBox").hidden = !db.enabled;
   show("lobby");
   renderBoards();
   startPolling();
@@ -489,23 +501,82 @@ $("btnStart").onclick = () => {
 };
 $("playerName").onkeydown = (e) => { if (e.key === "Enter") $("btnStart").click(); };
 
+/* ---------------- Power-ups ---------------- */
+
+const POWERS = {
+  fifty:  { icon: "✂️", name: "50/50", msg: "✂️ Duas alternativas erradas foram eliminadas!" },
+  double: { icon: "✖️2", name: "Dobro", msg: "✖️2 Pontos em dobro se você acertar esta!" },
+  time:   { icon: "⏱️", name: "+15 s", msg: "⏱️ Mais 15 segundos nesta questão!" },
+  second: { icon: "🛡️", name: "Segunda chance", msg: "🛡️ Se errar, você pode tentar de novo (vale metade)." },
+};
+const MAX_POWERS = 3;
+const STREAK_FOR_POWER = 3;
+const powersOn = () => state.quiz.powerups !== false;
+
+function randomPower() {
+  const pool = Object.keys(POWERS).filter((p) => p !== "time" || state.quiz.timeLimit);
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function renderPowerBar() {
+  const bar = $("powerBar");
+  bar.hidden = !powersOn();
+  bar.innerHTML = state.powers.length
+    ? state.powers.map((p, i) =>
+        `<button class="power" data-i="${i}" ${state.answered ? "disabled" : ""}>${POWERS[p].icon} ${POWERS[p].name}</button>`).join("")
+    : `<span class="power-hint">Acerte ${STREAK_FOR_POWER} seguidas para ganhar um power-up ⚡</span>`;
+}
+
+function usePower(i) {
+  if (state.answered) return;
+  const p = state.powers[i];
+  if (p === "fifty") {
+    const wrong = [...$("options").children].filter((b) => b.dataset.ok !== "1" && !b.disabled);
+    shuffle(wrong).slice(0, 2).forEach((b) => { b.disabled = true; b.classList.add("removed"); });
+  } else if (p === "double") state.armed.double = true;
+  else if (p === "time") state.qLimit += 15;
+  else if (p === "second") state.armed.second = true;
+  state.powers.splice(i, 1);
+  showPowerMsg(POWERS[p].msg);
+  renderPowerBar();
+}
+
+$("powerBar").onclick = (e) => {
+  const b = e.target.closest(".power");
+  if (b) usePower(Number(b.dataset.i));
+};
+
+function showPowerMsg(msg) {
+  $("powerMsg").textContent = msg;
+  $("powerMsg").hidden = !msg;
+}
+
 /* ---------------- Jogo ---------------- */
 
 function startGame() {
+  state.questions = shuffle(state.quiz.questions); // ordem diferente para cada jogador
   state.idx = 0;
   state.score = 0;
   state.correctCount = 0;
+  state.answeredCount = 0;
+  state.streak = 0;
+  state.powers = powersOn() ? [randomPower()] : [];
   show("play");
   renderQuestion();
 }
 
 function renderQuestion() {
-  const q = state.quiz.questions[state.idx];
-  const total = state.quiz.questions.length;
-  $("qCounter").textContent = `${state.idx + 1} / ${total}`;
-  $("qScore").textContent = `${state.score} pts`;
+  const q = state.questions[state.idx];
+  state.answered = false;
+  state.usedSecond = false;
+  state.armed = { double: false, second: false };
+  state.qLimit = state.quiz.timeLimit;
+
+  $("qCounter").textContent = `${state.idx + 1} / ${state.questions.length}`;
   $("qText").textContent = q.question;
   $("feedback").hidden = true;
+  showPowerMsg("");
+  updatePlayHead();
 
   const opts = shuffle([{ text: q.correct, ok: true }, ...q.wrong.map((t) => ({ text: t, ok: false }))]);
   const box = $("options");
@@ -519,7 +590,17 @@ function renderQuestion() {
     box.appendChild(b);
   });
 
+  renderPowerBar();
   startTimer();
+}
+
+function updatePlayHead() {
+  $("qScore").textContent = `${state.score} pts`;
+  $("qStreak").hidden = state.streak < 2;
+  $("qStreak").textContent = `🔥 ${state.streak} seguidas`;
+  const rank = state.room && !state.room.isHost ? roomRank() : null;
+  $("qRank").hidden = !rank;
+  if (rank) $("qRank").textContent = `🏅 ${rank.pos}º de ${rank.total}`;
 }
 
 function startTimer() {
@@ -531,7 +612,7 @@ function startTimer() {
   bar.style.width = "100%";
   if (!limit) return;
   state.timer = setInterval(() => {
-    const left = Math.max(0, 1 - (performance.now() - state.qStart) / (limit * 1000));
+    const left = Math.max(0, 1 - (performance.now() - state.qStart) / (state.qLimit * 1000));
     bar.style.width = `${left * 100}%`;
     bar.style.background = left < 0.25 ? "#ff5a5a" : "#ffd23f";
     if (left === 0) answer(null);
@@ -539,60 +620,99 @@ function startTimer() {
 }
 
 function answer(chosen) {
-  clearInterval(state.timer);
-  const buttons = [...$("options").children];
-  if (buttons[0].disabled) return; // já respondida
-  const limit = state.quiz.timeLimit;
-  const elapsed = (performance.now() - state.qStart) / 1000;
+  if (state.answered) return;
   const ok = chosen?.dataset.ok === "1";
 
-  buttons.forEach((b) => {
-    b.disabled = true;
+  // Segunda chance: marca a errada e deixa tentar de novo, com o tempo correndo.
+  if (chosen && !ok && state.armed.second) {
+    state.armed.second = false;
+    state.usedSecond = true;
+    chosen.disabled = true;
+    chosen.classList.add("wrong");
+    chosen.insertAdjacentHTML("beforeend", '<span class="mark">✘</span>');
+    showPowerMsg("🛡️ Segunda chance! Tente de novo (a questão vale metade).");
+    return;
+  }
+
+  clearInterval(state.timer);
+  state.answered = true;
+  state.answeredCount++;
+  const limit = state.quiz.timeLimit;
+  const elapsed = (performance.now() - state.qStart) / 1000;
+
+  for (const b of $("options").children) {
     const isRight = b.dataset.ok === "1";
+    const alreadyWrong = b.classList.contains("wrong");
+    b.disabled = true;
     if (isRight) { b.classList.add("right"); b.insertAdjacentHTML("beforeend", '<span class="mark">✔</span>'); }
     else if (b === chosen) { b.classList.add("wrong"); b.insertAdjacentHTML("beforeend", '<span class="mark">✘</span>'); }
-    else b.classList.add("dim");
-  });
+    else if (!alreadyWrong) b.classList.add("dim");
+  }
 
   let gained = 0;
+  const notes = [];
   if (ok) {
-    gained = limit ? 500 + Math.round(500 * Math.max(0, 1 - elapsed / limit)) : 1000;
-    state.score += gained;
+    state.streak++;
     state.correctCount++;
+    gained = limit ? 500 + Math.round(500 * Math.max(0, 1 - elapsed / state.qLimit)) : 1000;
+    const streakBonus = Math.min(state.streak - 1, 5) * 100;
+    if (streakBonus) { gained += streakBonus; notes.push(`🔥 ${state.streak} seguidas: +${streakBonus} pts`); }
+    if (state.usedSecond) { gained = Math.round(gained / 2); notes.push("🛡️ Segunda chance: metade dos pontos"); }
+    if (state.armed.double) { gained *= 2; notes.push("✖️2 Pontos em dobro!"); }
+    if (powersOn() && state.streak % STREAK_FOR_POWER === 0 && state.powers.length < MAX_POWERS) {
+      const p = randomPower();
+      state.powers.push(p);
+      notes.push(`🎁 Você ganhou um power-up: ${POWERS[p].icon} ${POWERS[p].name}`);
+    }
+    state.score += gained;
+  } else {
+    if (state.streak >= 2) notes.push(`💔 Sequência de ${state.streak} perdida`);
+    state.streak = 0;
   }
-  $("qScore").textContent = `${state.score} pts`;
 
-  const q = state.quiz.questions[state.idx];
+  const q = state.questions[state.idx];
   const fb = $("feedback");
   fb.classList.toggle("bad", !ok);
   $("fbTitle").textContent = ok ? `✅ Correto! +${gained} pts` : chosen ? "❌ Resposta errada" : "⏰ Tempo esgotado";
   $("fbText").innerHTML = (ok ? "" : `A resposta certa é: <b>${escapeHtml(q.correct)}</b><br>`) + escapeHtml(q.explanation);
   $("fbSource").textContent = q.source ? `Fonte: ${q.source}` : "";
-  $("btnNext").textContent = state.idx + 1 < state.quiz.questions.length ? "Próxima ➜" : "Ver resultado 🏁";
+  $("fbBonus").innerHTML = notes.map(escapeHtml).join("<br>");
+  $("fbBonus").hidden = !notes.length;
+  $("btnNext").textContent = state.idx + 1 < state.questions.length ? "Próxima ➜" : "Ver resultado 🏁";
+  showPowerMsg("");
+  updatePlayHead();
+  renderPowerBar();
   fb.hidden = false;
   $("btnNext").focus();
+  pushProgress(false);
 }
 
 $("btnNext").onclick = () => {
   state.idx++;
-  if (state.idx < state.quiz.questions.length) renderQuestion();
+  if (state.idx < state.questions.length) renderQuestion();
   else finishGame();
 };
 
 /* ---------------- Resultado ---------------- */
 
-async function finishGame() {
-  const total = state.quiz.questions.length;
+async function finishGame(forced = false) {
+  clearInterval(state.timer);
+  const total = state.questions.length;
   const me = { n: state.player, p: state.score, k: state.correctCount };
-  state.localBoard = mergeBoards(state.localBoard, [me]);
-  state.board = mergeBoards(state.board, [me]);
-
   $("resSummary").textContent = `${state.score} pts · ${state.correctCount}/${total} acertos`;
   $("liveNote").hidden = true;
+  libUpsert(state.quiz, { best: state.score, played: Date.now() });
+
+  if (state.room) return finishRoomGame(me, forced);
+
+  state.localBoard = mergeBoards(state.localBoard, [me]);
+  state.board = mergeBoards(state.board, [me]);
   $("shareLink").value = "Gerando link…";
+  $("shareBox").hidden = false;
+  $("roomStatus").hidden = true;
+  $("btnReplay").hidden = false;
   show("result");
   renderBoards();
-  libUpsert(state.quiz, { best: state.score, played: Date.now() });
 
   if (db.enabled) {
     try {
@@ -617,6 +737,265 @@ async function finishGame() {
 
 $("btnReplay").onclick = openLobby;
 
+/* ---------------- Partida ao vivo (salas com código) ---------------- */
+
+const ROOM_POLL_MS = 2000;
+const roomKey = (kind, code) => `quiztudar:${kind}:${code}`;
+const readJson = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+const newSecret = () => crypto.randomUUID() + crypto.randomUUID();
+const currentScreen = () => screens.find((s) => !$("screen-" + s).hidden);
+
+function roomError(err) {
+  if (err?.status === 404) return "As salas ao vivo ainda não foram ativadas no banco de dados (falta rodar o supabase-ao-vivo.sql).";
+  if (err instanceof TypeError) return "Falha de conexão. Verifique sua internet.";
+  return err?.message || String(err);
+}
+
+function stopRoom() {
+  clearInterval(state.roomPoll);
+  state.roomPoll = null;
+  state.room = null;
+  state.roomPlayers = [];
+  state.roomStatus = "";
+}
+
+function startRoomPoll(onState) {
+  clearInterval(state.roomPoll);
+  const tick = async () => {
+    if (!state.room) return;
+    try {
+      const rs = await db.roomState(state.room.code);
+      if (!state.room) return;
+      if (!rs) throw new Error("Sala não encontrada.");
+      state.roomStatus = rs.status;
+      state.roomPlayers = rs.players;
+      onState(rs);
+    } catch (err) {
+      console.warn("Falha ao atualizar a sala.", err);
+    }
+  };
+  tick();
+  state.roomPoll = setInterval(tick, ROOM_POLL_MS);
+}
+
+function roomRank() {
+  const others = state.roomPlayers.filter((p) => p.id !== state.room.playerId);
+  return { pos: others.filter((p) => p.points > state.score).length + 1, total: others.length + 1 };
+}
+
+async function pushProgress(finished) {
+  if (!state.room || state.room.isHost) return;
+  try {
+    await db.updateProgress(state.room.playerId, state.room.secret, {
+      points: state.score, correct: state.correctCount, answered: state.answeredCount, finished,
+    });
+  } catch (err) {
+    console.warn("Falha ao enviar o progresso.", err);
+  }
+}
+
+/* --- Anfitrião --- */
+
+$("btnHostLive").onclick = async () => {
+  $("hostError").hidden = true;
+  $("btnHostLive").disabled = true;
+  try {
+    await db.saveQuiz(state.quiz);
+    const secret = newSecret();
+    const code = await db.createRoom(state.quiz.id, secret);
+    localStorage.setItem(roomKey("host", code), JSON.stringify({ secret, quizId: state.quiz.id }));
+    location.hash = `#host=${code}`;
+  } catch (err) {
+    $("hostError").textContent = roomError(err);
+    $("hostError").hidden = false;
+  } finally {
+    $("btnHostLive").disabled = false;
+  }
+};
+
+async function openHost(code) {
+  const saved = readJson(roomKey("host", code));
+  if (!saved) return failToSetup("Só quem criou a sala (neste navegador) pode abrir a tela do anfitrião.");
+  const quiz = await db.loadQuiz(saved.quizId);
+  if (!quiz) return failToSetup("O quiz desta sala não foi encontrado.");
+  setQuiz(quiz);
+  state.room = { code, secret: saved.secret, isHost: true };
+
+  const joinUrl = `${baseUrl()}#sala=${code}`;
+  $("hostQuizTitle").textContent = quiz.title;
+  $("hostJoinUrl").textContent = baseUrl().replace(/^https?:\/\//, "") + " → 🎮 Entrar numa sala";
+  $("hostCode").textContent = code;
+  $("btnHostPlay").href = joinUrl;
+  $("hostMsg").hidden = true;
+  setupShare(joinUrl, `Entra na minha sala do QuizTudar! Código: ${code} ⚔️`, {
+    copyBtn: $("btnHostCopy"), whatsBtn: $("btnHostWhats"),
+  });
+  show("host");
+  startRoomPoll(renderHost);
+}
+
+function renderHost(rs) {
+  const players = rs.players;
+  const total = state.quiz.questions.length;
+  const st = rs.status;
+  $("btnHostStart").hidden = st !== "lobby";
+  $("btnHostStart").disabled = players.length === 0;
+  $("btnHostEnd").hidden = st !== "playing";
+
+  if (st === "lobby") {
+    $("hostStatus").textContent = players.length ? `👥 ${players.length} na sala` : "Aguardando os jogadores entrarem…";
+    $("hostPlayers").innerHTML = `<div class="chips">${players.map((p) =>
+      `<span class="chip">${escapeHtml(p.name)} <button data-kick="${p.id}" title="Remover ${escapeHtml(p.name)}">✕</button></span>`).join("")}</div>`;
+    return;
+  }
+
+  const done = players.filter((p) => p.finished).length;
+  $("hostStatus").textContent = st === "ended" ? "🏁 Fim de jogo!" : `🏃 Valendo! ${done} de ${players.length} terminaram`;
+  const medals = ["🥇", "🥈", "🥉"];
+  $("hostPlayers").innerHTML = `<table class="host-table"><tbody>${players.map((p, i) => `
+    <tr>
+      <td>${medals[i] || i + 1}</td>
+      <td>${escapeHtml(p.name)} ${p.finished ? "✔" : ""}</td>
+      <td><div class="progress" title="${p.answered}/${total}"><div style="width:${(100 * p.answered) / total}%"></div></div></td>
+      <td>${p.points} pts</td>
+    </tr>`).join("")}</tbody></table>`;
+
+  if (st === "playing" && players.length && players.every((p) => p.finished)) endRoom();
+  if (st === "ended") clearInterval(state.roomPoll);
+}
+
+async function endRoom() {
+  if (!state.room?.isHost || state.room.ending) return;
+  state.room.ending = true;
+  try {
+    await db.setRoomStatus(state.room.code, state.room.secret, "ended");
+  } catch (err) {
+    state.room.ending = false;
+    $("hostMsg").textContent = roomError(err);
+    $("hostMsg").hidden = false;
+  }
+}
+
+$("btnHostStart").onclick = async () => {
+  try {
+    await db.setRoomStatus(state.room.code, state.room.secret, "playing");
+  } catch (err) {
+    $("hostMsg").textContent = roomError(err);
+    $("hostMsg").hidden = false;
+  }
+};
+
+$("btnHostEnd").onclick = () => {
+  if (confirm("Encerrar o jogo agora? Quem ainda não terminou fica com os pontos que já fez.")) endRoom();
+};
+
+$("hostPlayers").onclick = (e) => {
+  const id = e.target.closest("[data-kick]")?.dataset.kick;
+  if (id) db.kickPlayer(state.room.code, state.room.secret, Number(id)).catch((err) => console.warn(err));
+};
+
+/* --- Jogador --- */
+
+function joinFail(msg) {
+  if (currentScreen() !== "join") show("join");
+  $("joinError").textContent = msg;
+  $("joinError").hidden = !msg;
+}
+
+function openJoin(code = "") {
+  show("join");
+  $("joinCode").value = code;
+  $("joinName").value = localStorage.getItem("playerName") || "";
+  $("joinError").hidden = true;
+  const saved = code && readJson(roomKey("player", code));
+  if (saved) return joinRoom(code, saved.name, saved.secret); // reconecta depois de recarregar a página
+  (code ? $("joinName") : $("joinCode")).focus();
+}
+
+$("btnJoin").onclick = () => {
+  const code = $("joinCode").value.replace(/\D/g, "");
+  const name = $("joinName").value.trim();
+  if (code.length !== 6) return joinFail("O código da sala tem 6 números.");
+  if (!name) return joinFail("Digite seu nome.");
+  localStorage.setItem("playerName", name);
+  const saved = readJson(roomKey("player", code));
+  joinRoom(code, name, saved?.name === name ? saved.secret : newSecret());
+};
+for (const id of ["joinCode", "joinName"]) $(id).onkeydown = (e) => { if (e.key === "Enter") $("btnJoin").click(); };
+
+async function joinRoom(code, name, secret) {
+  if (!db.enabled) return joinFail("As salas ao vivo não estão configuradas neste site.");
+  $("btnJoin").disabled = true;
+  try {
+    const res = await db.joinRoom(code, name, secret);
+    localStorage.setItem(roomKey("player", code), JSON.stringify({ name, secret }));
+    const quiz = await db.loadQuiz(res.quiz_id);
+    if (!quiz) throw new Error("O quiz desta sala não foi encontrado.");
+    setQuiz(quiz);
+    state.fromChallenge = false;
+    state.player = name;
+    state.room = { code, playerId: res.id, secret, isHost: false };
+    libUpsert(quiz, {});
+    if (location.hash !== `#sala=${code}`) history.replaceState(null, "", `#sala=${code}`);
+    $("waitCode").textContent = code;
+    $("waitTitle").textContent = quiz.title;
+    if (res.status === "playing") startGame();
+    else show("wait");
+    startRoomPoll(onPlayerRoomState);
+  } catch (err) {
+    joinFail(roomError(err));
+  } finally {
+    $("btnJoin").disabled = false;
+  }
+}
+
+function onPlayerRoomState(rs) {
+  if (!rs.players.some((p) => p.id === state.room.playerId)) {
+    localStorage.removeItem(roomKey("player", state.room.code));
+    stopRoom();
+    return joinFail("Você foi removido da sala pelo anfitrião.");
+  }
+  const screen = currentScreen();
+  if (screen === "wait") {
+    if (rs.status === "playing") return startGame();
+    if (rs.status === "ended") { stopRoom(); return joinFail("O anfitrião encerrou a sala."); }
+    $("waitPlayers").innerHTML = rs.players.map((p) => `<span class="chip">${escapeHtml(p.name)}</span>`).join("");
+  } else if (screen === "play") {
+    if (rs.status === "ended") return finishGame(true);
+    updatePlayHead();
+  } else if (screen === "result") {
+    renderRoomResult();
+    if (rs.status === "ended") clearInterval(state.roomPoll);
+  }
+}
+
+async function finishRoomGame(me, forced) {
+  $("shareBox").hidden = true;
+  $("btnReplay").hidden = true;
+  show("result");
+  renderRoomResult();
+  await pushProgress(true);
+  if (!forced && db.enabled) db.addScore(state.quiz.id, me).catch((err) => console.warn(err)); // também entra no ranking geral do quiz
+}
+
+function renderRoomResult() {
+  const players = state.roomPlayers.map((p) => p.id === state.room.playerId
+    ? { ...p, points: state.score, correct: state.correctCount, finished: true } : p);
+  players.sort((a, b) => b.points - a.points);
+  const ended = state.roomStatus === "ended";
+  const pos = players.findIndex((p) => p.id === state.room.playerId) + 1;
+  const waiting = players.filter((p) => !p.finished).length;
+  $("resTitle").textContent = ended
+    ? (pos === 1 ? "🏆 Você venceu!" : `🏁 Fim de jogo! Você ficou em ${pos}º lugar`)
+    : `Você terminou! Por enquanto está em ${pos}º lugar`;
+  $("roomStatus").hidden = false;
+  $("roomStatus").textContent = ended
+    ? "🏁 Jogo encerrado."
+    : waiting ? `⏳ Esperando ${waiting} ${waiting === 1 ? "jogador terminar" : "jogadores terminarem"}…` : "⏳ Esperando o anfitrião encerrar…";
+  for (const el of document.querySelectorAll(".live-label")) el.hidden = false;
+  $("resBoard").innerHTML = boardHtml(players.map((p) => ({ n: p.name, p: p.points, k: p.correct })), state.player);
+}
+
 /* ---------------- Meus quizzes (salvos neste navegador) ---------------- */
 
 const LIB_KEY = "quiztudar:library";
@@ -640,7 +1019,7 @@ function libUpsert(quiz, patch = {}) {
   const prevLink = entry.link;
   Object.assign(entry, patch, {
     title: quiz.title,
-    quiz: { id: quiz.id, title: quiz.title, timeLimit: quiz.timeLimit, questions: quiz.questions },
+    quiz: { id: quiz.id, title: quiz.title, timeLimit: quiz.timeLimit, powerups: quiz.powerups !== false, questions: quiz.questions },
   });
   if (patch.best !== undefined) entry.best = Math.max(prevBest ?? 0, patch.best);
   if (!entry.link && prevLink) entry.link = prevLink; // não apaga um link curto já salvo
@@ -699,8 +1078,17 @@ function failToSetup(msg) {
 }
 
 async function init() {
+  stopRoom();
   const hash = location.hash;
   if (hash === "#meus") { show("library"); renderLibrary(); return; }
+  if (hash === "#entrar") return openJoin();
+  const sala = hash.match(/^#sala=(\d{6})$/);
+  if (sala) return openJoin(sala[1]);
+  const host = hash.match(/^#host=(\d{6})$/);
+  if (host) {
+    if (!db.enabled) return failToSetup("As salas ao vivo não estão configuradas neste site.");
+    return openHost(host[1]).catch((err) => failToSetup(roomError(err)));
+  }
 
   const short = hash.match(/^#q=([\w-]+)$/);
   const full = hash.match(/^#c=([\w-]+)$/);
